@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="https://docs.getgrist.com/grist-plugin-api.js"></script>
+<button id="un" disabled>Générer les actions de cette opération</button>
+<button id="tous">Générer pour TOUTES les opérations</button>
+<div id="msg"></div>
+
+<script>
+let rec = null;
+grist.ready({ requiredAccess: 'full' });
+grist.onRecord(r => { rec = r; un.disabled = !r; msg.textContent = ''; });
+
+async function generer(attributionIds) {
+  const [types, acts, attr, suivi] = await Promise.all(
+    ['Type_mesure', 'Actions_par_type', 'Attributions2', 'Suivi_general']
+      .map(t => grist.docApi.fetchTable(t)));
+
+  // Couples (attribution, action) déjà existants
+  const existants = new Set(
+    suivi.id.map((_, i) => `${suivi.Id_operations[i]}|${suivi.Ref_action[i]}`));
+
+  const attrIds = [], actIds = [];
+  for (const aid of attributionIds) {
+    const i = attr.id.indexOf(aid);
+    const j = types.id.indexOf(attr.Type[i]);
+    if (j < 0) continue;
+    const type = String(types.Type_mesure[j]).trim();
+    acts.id.forEach((actId, k) => {
+      if (String(acts.Type[k]).trim() === type && !existants.has(`${aid}|${actId}`)) {
+        attrIds.push(aid); actIds.push(actId);
+      }
+    });
+  }
+  if (!actIds.length) { msg.textContent = 'Rien à créer : tout est déjà en place.'; return; }
+
+  await grist.docApi.applyUserActions([[
+    'BulkAddRecord', 'Suivi_general', actIds.map(() => null),
+    { Id_operations: attrIds, Ref_action: actIds, Realise: actIds.map(() => false) }
+  ]]);
+  msg.textContent = `${actIds.length} action(s) créée(s).`;
+}
+
+un.onclick = () => generer([rec.id]);
+tous.onclick = async () => {
+  const attr = await grist.docApi.fetchTable('Attributions2');
+  await generer(attr.id);
+};
+</script>
